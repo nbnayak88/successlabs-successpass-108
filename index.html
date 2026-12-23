@@ -1,5 +1,5 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Internships · SuccessPass 108</title><link rel="stylesheet" href="portal.css">
-<header><strong>◈ SuccessPass <em>108</em></strong><nav><a href="#apply">Apply</a><a href="#track">My certificate</a><a href="#review">Academy review</a></nav></header>
+<header><strong>◈ SuccessPass <em>108</em></strong><nav><a href="#apply">Apply</a><a href="#track">My certificate</a><a href="#admin" target="_blank" rel="noopener">Admin dashboard</a></nav></header>
 <main id="view"></main>
 <template id="apply"><div class="grid"><aside><b>SuccessLabs Academy</b><h1>Build your skills.<br><i>Show your work.</i></h1><p>Apply for an internship or request a certificate for one you’ve completed.</p><ol><li>Send your application</li><li>Get your work reviewed</li><li>Generate your certificate</li></ol></aside>
 <section><h2>Internship application</h2><form id="form">
@@ -34,7 +34,84 @@ $('mail').href='mailto:connect@successlabsacademy.com?subject='+encodeURICompone
 $('next').innerHTML=completed?'<p>Save the certificate link from your sent email. Open it after approval to generate your PDF.</p><a id="mine">Check my certificate</a>':'<p>The academy will respond by email. Return after your internship and choose Completion certificate.</p>'
 if(completed)$('mine').href=url
 }
+function parseRequest(raw){
+let lines=raw.trim().split(/\r?\n/).map(x=>x.trim()),[kind,name,email,role,dates,...rest]=lines
+let token=raw.trim().startsWith(base+'#review/')?raw.trim().slice((base+'#review/').length):''
+if(token){email='';rest=[]}
+else{
+if(!['New internship','Completion certificate'].includes(kind)||!/^[-+.\w]+@[\w.-]+\.[a-z]+$/i.test(email)||!rest.length)throw Error()
+if(kind==='Completion certificate'){
+token=rest.at(-2)?.split(base+'#review/')[1]
+if(!token||rest.at(-1)!=='My certificate link '+base+'#cert/'+token)throw Error()
+rest.splice(-2)
+}else{
+if(rest.pop()!=='Please review my internship application.')throw Error()
+let d=[name,role,...dates.split(' to '),'0'.repeat(36)]
+if(d.length!==5)throw Error()
+check(d)
+return {d,email,notes:rest.join('\n'),status:'Application',key:JSON.stringify([d,email])}
+}}
+let d=unpack(token)
+if(!Array.isArray(d)||d.length!==5||d.some(x=>typeof x!=='string')||pack(d)!==token)throw Error()
+check(d)
+if(email&&(name!==d[0]||role!==d[1]||dates!==d[2]+' to '+d[3]))throw Error()
+return {d,email,notes:rest.join('\n'),status:'Checking',key:token,token}
+}
+async function lookup(item){
+if(!item.token)return
+try{
+let hash=await digest(item.token)
+item.file='approvals/'+hash+'.txt'
+item.id='SLA-INT-'+hash.slice(0,16).toUpperCase()
+let res=await fetch('./'+item.file,{cache:'no-store'})
+let result=res.ok?(await res.text()).trim():''
+item.status=res.status===404?(item.d[3]>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'})?'In progress':'Pending'):result==='approved'?'Approved':result==='revoked'?'Revoked':result==='declined'?'Declined':'Unavailable'
+}catch{item.status='Unavailable'}
+}
+function dashboard(){
+const items=new Map()
+view.innerHTML=`<aside style="padding:26px"><b>SuccessLabs Academy · Administration</b><h1 style="margin:12px 0;font-size:40px">Internship review</h1><div class="row" id="counts"></div></aside>
+<section style="margin-top:16px;padding:24px"><details open><summary><strong>Import a request</strong></summary>
+<p>Paste the original application email body or a completion review link. The queue exists only in this page until you reload or leave. Keep the emails for your records.</p>
+<form id="importer"><textarea id="source" aria-label="Application or review link" autocomplete="off" required rows="4" maxlength="6000" placeholder="Paste one request here"></textarea><button>Add to queue</button> <span role="status" id="notice"></span></form></details>
+<hr style="border:1px solid #edf2ea;margin:24px 0">
+<div class="row"><label>Search<input type="search" id="query" placeholder="Name, role, email or ID"></label><label>Status<select id="filter"><option>All</option><option>Application</option><option>Pending</option><option>In progress</option><option>Approved</option><option>Declined</option><option>Revoked</option><option>Unavailable</option></select></label><button id="sync">Refresh status</button><button id="clear">Clear queue</button></div>
+<small>Check identity, dates and evidence in the original email. GitHub requires write access to publish decisions. Commit only the indicated status word to main, then refresh after deployment.</small>
+<div id="queue" style="overflow-wrap:anywhere"></div></section>`
+const box=$('queue')
+function draw(){
+if(!box.isConnected)return
+box.replaceChildren()
+$('counts').textContent=items.size+' imported   ·   '+['Application','Pending','Approved','Declined','Revoked'].map(s=>[...items.values()].filter(i=>i.status===s).length+' '+s.toLowerCase()).join('   /   ')
+for(let i of items.values()){
+let [name,role,a,b]=i.d,s=i.status
+if($('filter').value!=='All'&&$('filter').value!==s||![name,role,i.email,i.id].join(' ').toLowerCase().includes($('query').value.trim().toLowerCase()))continue
+let card=document.createElement('details');box.append(card);card.style='border-top:1px solid #cfddd3;margin-top:20px;padding:16px 0;cursor:pointer'
+function el(tag,label,url){let x=document.createElement(tag);x.textContent=label;card.append(x);if(url){x.href=url;x.rel='noopener noreferrer';x.target='_blank';x.className='btn'}return x}
+el('summary',s+'   ·   '+name+'   /   '+role).style.fontWeight=700
+el('p',a+' → '+b+'   '+i.email)
+el('small',i.id||'Selection only • no certificate')
+el('p',i.notes||'Refer to the original email for work evidence.').style.whiteSpace='pre-wrap'
+if(i.email)el('a','Draft reply','mailto:'+i.email+'?subject=SuccessPass%20internship%20review')
+if(s==='Pending')for(let word of ['approved','declined'])el('a','Commit “'+word+'” ↗',repo+'/new/main?'+new URLSearchParams({filename:i.file,value:word,message:i.id+' '+word}))
+if(s==='Approved'){el('a','View certificate',base+'#cert/'+i.token);el('a','Edit to “revoked” ↗',repo+'/edit/main/'+i.file)}
+if(['Approved','Declined','Revoked'].includes(s))el('a','Decision history',repo+'/commits/main/'+i.file)
+el('button','Remove from queue').onclick=()=>{items.delete(i.key);draw()}
+}
+if(!box.children.length)box.textContent=items.size?'No matching requests.':'No requests imported yet.'
+}
+$('importer').onsubmit=async e=>{e.preventDefault()
+try{let i=parseRequest($('source').value)
+if(items.has(i.key)&&(!i.email||items.get(i.key).email)){$('notice').textContent='Already in queue.';return}
+items.set(i.key,i);$('source').value='';$('notice').textContent='Added to this session.';draw();await lookup(i);draw()
+}catch{$('notice').textContent='Check the complete original message or link. Details must match.'}}
+$('query').oninput=$('filter').onchange=draw
+$('sync').onclick=async()=>{await Promise.all([...items.values()].map(lookup));draw()}
+$('clear').onclick=()=>{items.clear();$('source').value='';$('notice').textContent='Queue cleared.';draw()}
+draw()
+}
 async function route(){
+if(location.hash==='#admin')return dashboard()
 let current=location.hash,[mode,t]=current.slice(1).split('/')
 if(!['review','track','cert'].includes(mode)){view.innerHTML=$('apply').innerHTML;$('form').onsubmit=prepare;return}
 let review=mode==='review'
@@ -50,6 +127,7 @@ let hash=await digest(t),file='approvals/'+hash+'.txt',id='SLA-INT-'+hash.slice(
 let res=await fetch('./'+file,{cache:'no-store'}),status=res.ok?(await res.text()).trim():''
 if(current!==location.hash)return
 if(!res.ok&&res.status!==404)throw Error()
+if(status==='declined')return panel('Request declined','Contact the academy for feedback before submitting a corrected request.')
 if(status==='revoked')return panel('Credential revoked','This credential is no longer valid.')
 if(status==='approved'){
 if(review){panel('Already approved','<a id="issued">View certificate</a>');$('issued').href=url;return}
