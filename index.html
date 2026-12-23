@@ -1,0 +1,70 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Internships · SuccessPass 108</title><link rel="stylesheet" href="portal.css">
+<header><strong>◈ SuccessPass <em>108</em></strong><nav><a href="#apply">Apply</a><a href="#track">My certificate</a><a href="#review">Academy review</a></nav></header>
+<main id="view"></main>
+<template id="apply"><div class="grid"><aside><b>SuccessLabs Academy</b><h1>Build your skills.<br><i>Show your work.</i></h1><p>Apply for an internship or request a certificate for one you’ve completed.</p><ol><li>Send your application</li><li>Get your work reviewed</li><li>Generate your certificate</li></ol></aside>
+<section><h2>Internship application</h2><form id="form">
+<label>Request<select name="kind"><option>New internship</option><option>Completion certificate</option></select></label>
+<label>Full name as it should appear on the certificate<input name="person" required maxlength="75" autocomplete="name"></label>
+<label>Email<input name="email" type="email" required maxlength="100" autocomplete="email"></label>
+<label>Internship role<input name="role" required maxlength="65" placeholder="Industry Architect Intern"></label>
+<div class="row"><label>Start date<input type="date" name="start" required></label><label>End date<input type="date" name="end" required></label></div>
+<label>Learning goals or completed project and evidence<textarea required name="work" rows="3" maxlength="450" placeholder="Describe what you want to explore or what you delivered. Include a portfolio link if available."></textarea></label>
+<small>Send only information you can share with the academy. Keep client and personal records out of your evidence.</small>
+<label><input type="checkbox" required> I confirm these details and agree to email review. Anyone with my certificate link can see my name, role and dates.</label>
+<button>Prepare application →</button></form></section></div></template>
+<script src="certificate.js"></script><script>
+const $=id=>document.getElementById(id),view=$('view'),base=location.href.split('#')[0].split('?')[0],repo='https://github.com/nbnayak88/successlabs-successpass-108'
+const pack=d=>btoa(unescape(encodeURIComponent(JSON.stringify(d)))).replaceAll('/','_').replaceAll('+','-').replace(/=+$/,'')
+const unpack=s=>JSON.parse(decodeURIComponent(escape(atob(s.replaceAll('_','/').replaceAll('-','+')))))
+const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),n=>n.toString(16).padStart(2,'0')).join('')
+const valid=s=>/^\d{4}-\d\d-\d\d$/.test(s)&&new Date(s).toISOString().slice(0,10)===s
+function check([n,r,a,b,key]){if(![n,r].every(x=>typeof x==='string'&&x.trim()&&x.length<=75&&!/[\u0000-\u001f\u202a-\u202e]/.test(x))||!valid(a)||!valid(b)||a>b||!/^[-a-f0-9]{36}$/.test(key))throw Error('Check your name, role and dates.')}
+function panel(title,body){view.innerHTML='<section><h2>'+title+'</h2>'+body+'</section>'}
+function prepare(e){
+e.preventDefault()
+let {person,email,role,start,end,work,kind}=Object.fromEntries(new FormData(e.target))
+let completed=kind==='Completion certificate',d=[person.trim(),role.trim(),start,end,crypto.randomUUID()]
+try{check(d)}catch(err){return alert(err.message)}
+if(completed&&end>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'}))return alert('Request completion after your end date.')
+let token=pack(d),url=base+'#cert/'+token
+let msg=[kind,person,email,role,start+' to '+end,work,completed?'Academy review link '+base+'#review/'+token:'Please review my internship application.',completed?'My certificate link '+url:''].join('\n')
+panel('Ready to send','<p>Send this draft to connect@successlabsacademy.com from your application email. Your application reaches the academy only when you send it.</p><a id="mail" class="btn">Open email draft →</a><p>If your email app does not open, copy the text below.</p><textarea rows="8" readonly id="draft"></textarea><div id="next"></div>')
+$('draft').value=msg
+$('mail').href='mailto:connect@successlabsacademy.com?subject='+encodeURIComponent('SuccessPass • '+kind)+'&body='+encodeURIComponent(msg)
+$('next').innerHTML=completed?'<p>Save the certificate link from your sent email. Open it after approval to generate your PDF.</p><a id="mine">Check my certificate</a>':'<p>The academy will respond by email. Return after your internship and choose Completion certificate.</p>'
+if(completed)$('mine').href=url
+}
+async function route(){
+let current=location.hash,[mode,t]=current.slice(1).split('/')
+if(!['review','track','cert'].includes(mode)){view.innerHTML=$('apply').innerHTML;$('form').onsubmit=prepare;return}
+let review=mode==='review'
+if(!t){
+panel(review?'Academy review':'Find my certificate','<p>'+(review?'Paste the review link from the completion email. Only repository maintainers can publish an approval. Review new internship requests by email.':'Paste the certificate link from your sent completion request. New internship decisions arrive by email.')+'</p><form id="find"><label>SuccessPass link<input required id="link" type="url"></label><button>Continue →</button></form>')
+$('find').onsubmit=e=>{e.preventDefault();let prefix=base+(review?'#review/':'#cert/');if(!$('link').value.startsWith(prefix))return alert('Use the correct SuccessPass link from your email.');location.hash=$('link').value.slice(base.length)}
+return}
+panel('Checking academy records…','')
+try{
+let d=unpack(t);check(d)
+if(pack(d)!==t||d.length!==5)throw Error()
+let hash=await digest(t),file='approvals/'+hash+'.txt',id='SLA-INT-'+hash.slice(0,16).toUpperCase(),url=base+'#cert/'+t
+let res=await fetch('./'+file,{cache:'no-store'}),status=res.ok?(await res.text()).trim():''
+if(current!==location.hash)return
+if(!res.ok&&res.status!==404)throw Error()
+if(status==='revoked')return panel('Credential revoked','This credential is no longer valid.')
+if(status==='approved'){
+if(review){panel('Already approved','<a id="issued">View certificate</a>');$('issued').href=url;return}
+let script=document.createElement('script')
+script.src='https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js'
+script.onload=script.onerror=()=>{if(location.hash===current)certificate(d,id,url)}
+document.head.append(script);return}
+if(status)throw Error()
+if(!review)return panel('No approval found','<p>Check that you sent your completion request and used the same link. Recent approvals can take a few minutes to appear.</p><button onclick="location.reload()">Check again</button>')
+if(d[3]>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'}))return panel('Internship still in progress','Wait until the end date to approve completion.')
+panel('Review completion','<p id="summary"></p><p>Check the name, dates, role and evidence against academy records. To approve, open GitHub and commit the prepared file to main. Only commit the word <b>approved</b>. For a declined request, reply by email without committing.</p><a class="btn" id="approve">Review approval on GitHub ↗</a><p>After publication, the learner can reopen their original certificate link. To revoke, replace approved with revoked in this file.</p><code id="path"></code>')
+$('summary').textContent=d.slice(0,4).join(' • ')
+$('path').textContent=file
+$('approve').href=repo+'/new/main?'+new URLSearchParams({filename:file,value:'approved',message:'Approve '+id})
+}catch{if(location.hash===current)panel('Unable to verify','Check the original link and your connection, then try again. No certificate was issued.')}
+}
+window.onhashchange=route;route()
+</script></html>
